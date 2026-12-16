@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Hub de Portais</title>
+<meta name="claude:search" content="Hub 3D para celular com personagem de blocos, joystick na tela e 8 portais, cada um levando a um mini jogo.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #87ceeb;
+    font-family: sans-serif; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  canvas { display: block; }
+  #hud {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 12px; right: 12px;
+    color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px; pointer-events: none;
+  }
+  #hud b { font-size: 18px; }
+  #stick {
+    position: fixed; width: 140px; height: 140px; border-radius: 50%;
+    background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.5);
+    display: none; pointer-events: none;
+  }
+  #knob {
+    position: absolute; left: 40px; top: 40px; width: 60px; height: 60px;
+    border-radius: 50%; background: rgba(255,255,255,.6);
+  }
+  #jump {
+    position: fixed; right: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+    width: 96px; height: 96px; border-radius: 50%;
+    background: rgba(255,255,255,.25); border: 2px solid rgba(255,255,255,.6);
+    color: #fff; font-weight: bold; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #jump.on { background: rgba(255,255,255,.5); }
+  #portal {
+    position: fixed; inset: 0; background: rgba(10,10,30,.93); color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: calc(env(safe-area-inset-top, 0px) + 20px) 20px calc(env(safe-area-inset-bottom, 0px) + 20px);
+    box-sizing: border-box; text-align: center;
+  }
+  #portal[hidden] { display: none !important; }
+  #gameArea {
+    flex: 1; width: 100%; max-width: 700px; display: flex;
+    align-items: center; justify-content: center; margin: 16px 0;
+  }
+  .play {
+    display: inline-block; padding: 16px 32px; font-size: 18px; font-weight: bold;
+    border-radius: 12px; background: #ffcc00; color: #111; text-decoration: none;
+  }
+  #exitBtn {
+    padding: 14px 28px; font-size: 16px; border: none; border-radius: 12px;
+    background: #fff; color: #111; font-weight: bold;
+  }
+</style>
+</head>
+<body>
+<div id="hud"><b>Hub de Portais</b><br>Esquerda: andar · Direita: girar a câmera · Botão: pular</div>
+<div id="stick"><div id="knob"></div></div>
+<div id="jump">PULAR</div>
+<div id="portal" hidden>
+  <h2 id="pTitle"></h2>
+  <div id="gameArea"></div>
+  <button id="exitBtn">← Voltar ao hub</button>
+</div>
+
+<script>
+// ---------- Portais ----------
+// Cada portal é um jogo. Quando você mandar os jogos, cada entrada ganha
+// uma função start(area) para montar o jogo dentro da área e stop() para limpar.
+// Exemplo: { name: 'Meu Jogo', color: 0x00ff00, start(area) { ... }, stop() { ... } }
+const PORTALS = [
+  { name: 'Última Onda', color: 0xff5252, url: 'https://lbbp16.github.io/Ultima-onda-v2/', desc: 'Tiro 3D em primeira pessoa contra ondas de robôs, com PvP online por código.' },
+  { name: 'Blocos 3D', color: 0xff9800, url: 'https://lbbp16.github.io/Blocos-3d-final-/', desc: 'Mundo de blocos estilo Minecraft, com seed e entrada de amigos por código.' },
+  { name: 'Boliche 3D', color: 0xffeb3b, url: 'https://lbbp16.github.io/Boliche.-3d-/', desc: 'Boliche 3D com modo solo e PvP online por sala com código.' },
+  { name: 'Sky Obby', color: 0x4caf50, url: 'https://lbbp16.github.io/SKY-obby-/', desc: 'Parkour urbano com checkpoints, fases e multiplayer por sala.' },
+  { name: 'Duelo de Arqueiros', color: 0x29b6f6, url: 'https://lbbp16.github.io/Arco-e-flecha-/', desc: 'Duelo de arco e flecha contra um robô ou um amigo por sala. Arraste para mirar e segure para puxar a corda.' },
+  { name: 'Arena Final', color: 0x7e57c2, url: 'https://lbbp16.github.io/Mortal.-Kombat/', desc: 'Jogo de luta estilo arcade com 12 lutadores e 6 adversários na torre. Funciona no celular e no teclado, com modo online para 2 jogadores.' },
+  { name: 'Guerra de Torres', color: 0xec407a, url: 'https://lbbp16.github.io/Guerra-de-torres/', desc: 'Guerra 3D de torres com até 4 jogadores por sala, ou contra bots. Atire foguetes, bombas e espadas e derrube os outros das pontes.' },
+  { name: 'Foguete Infinito', color: 0xffffff, url: 'https://lbbp16.github.io/Foquete-infinito/', desc: 'Foguete infinito com botão de turbo. Toque em Decolar e tente voar o máximo que conseguir.' },
+];
+
+// ---------- Cena ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 50, 130);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 300);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x556644, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(30, 60, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, far: 200 });
+scene.add(sun);
+
+// Plataforma redonda (topo em y = 0)
+const floor = new THREE.Mesh(
+  new THREE.CylinderGeometry(30, 30, 1, 64),
+  new THREE.MeshLambertMaterial({ color: 0x7fd17f })
+);
+floor.position.y = -0.5;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// Texto para a etiqueta do portal
+function labelTex(text, color) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,0.55)';
+  g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#' + color.toString(16).padStart(6, '0');
+  g.font = 'bold 44px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 128, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+// 8 portais em círculo, todos virados para o centro
+const PR = 18;
+const portals = [];
+PORTALS.forEach((p, i) => {
+  const a = (i / PORTALS.length) * Math.PI * 2;
+  const x = Math.cos(a) * PR, z = Math.sin(a) * PR;
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.lookAt(0, 0, 0);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.6, 0.25, 12, 40),
+    new THREE.MeshStandardMaterial({ color: p.color, emissive: p.color, emissiveIntensity: 0.5 })
+  );
+  ring.position.y = 2.2;
+  ring.castShadow = true;
+  g.add(ring);
+
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.35, 32),
+    new THREE.MeshBasicMaterial({ color: p.color, transparent: true, opacity: 0.5, side: THREE.DoubleSide })
+  );
+  disc.position.y = 2.2;
+  g.add(disc);
+
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex(p.name, p.color) }));
+  label.scale.set(5, 2.5, 1);
+  label.position.y = 5;
+  g.add(label);
+
+  scene.add(g);
+  portals.push({ index: i, x, z, data: p, disc });
+});
+
+// ---------- Personagem ----------
+const R = 0.35;
+const player = { x: 0, y: 0, z: 0, vy: 0, grounded: true, ang: 0 };
+const char = new THREE.Group();
+scene.add(char);
+const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+function part(w, h, d, c, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  char.add(m);
+  return m;
+}
+function limb(w, h, d, c, x, y, z) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y, z);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
+  m.position.y = -h / 2;
+  m.castShadow = true;
+  pivot.add(m);
+  char.add(pivot);
+  return pivot;
+}
+part(0.6, 0.7, 0.35, 0x1e88e5, 0, 1.15, 0);
+part(0.5, 0.5, 0.5, 0xffcc99, 0, 1.75, 0);
+part(0.1, 0.1, 0.02, 0x000000, -0.12, 1.8, 0.26);
+part(0.1, 0.1, 0.02, 0x000000, 0.12, 1.8, 0.26);
+const legL = limb(0.28, 0.8, 0.3, 0x2b2b8f, -0.16, 0.8, 0);
+const legR = limb(0.28, 0.8, 0.3, 0x2b2b8f, 0.16, 0.8, 0);
+const armL = limb(0.22, 0.7, 0.22, 0xffcc99, -0.44, 1.5, 0);
+const armR = limb(0.22, 0.7, 0.22, 0xffcc99, 0.44, 1.5, 0);
+
+// ---------- Controles ----------
+const keys = {};
+addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
+addEventListener('keyup', (e) => (keys[e.code] = false));
+
+const stick = document.getElementById('stick');
+const knob = document.getElementById('knob');
+const jumpBtn = document.getElementById('jump');
+let joyId = null, joyX = 0, joyY = 0, joyOx = 0, joyOy = 0;
+let lookId = null, lx = 0, ly = 0;
+let yaw = 0, pitch = 0.45;
+let jumpQueued = false;
+
+jumpBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  jumpBtn.classList.add('on');
+  if (!playing) jumpQueued = true;
+});
+jumpBtn.addEventListener('pointerup', () => jumpBtn.classList.remove('on'));
+jumpBtn.addEventListener('pointercancel', () => jumpBtn.classList.remove('on'));
+
+addEventListener('pointerdown', (e) => {
+  if (playing) return;
+  if (e.clientX < innerWidth * 0.5 && joyId === null) {
+    joyId = e.pointerId;
+    joyOx = e.clientX; joyOy = e.clientY;
+    stick.style.display = 'block';
+    stick.style.left = (joyOx - 70) + 'px';
+    stick.style.top = (joyOy - 70) + 'px';
+    knob.style.transform = 'translate(0px, 0px)';
+  } else if (lookId === null) {
+    lookId = e.pointerId;
+    lx = e.clientX; ly = e.clientY;
+  }
+});
+addEventListener('pointermove', (e) => {
+  if (e.pointerId === joyId) {
+    let dx = e.clientX - joyOx, dy = e.clientY - joyOy;
+    const d = Math.hypot(dx, dy);
+    const k = d > 50 ? 50 / d : 1;
+    dx *= k; dy *= k;
+    joyX = dx / 50; joyY = dy / 50;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  } else if (e.pointerId === lookId) {
+    yaw -= (e.clientX - lx) * 0.006;
+    pitch = Math.min(1.2, Math.max(-0.2, pitch + (e.clientY - ly) * 0.005));
+    lx = e.clientX; ly = e.clientY;
+  }
+});
+function endPtr(e) {
+  if (e.pointerId === joyId) {
+    joyId = null; joyX = 0; joyY = 0;
+    stick.style.display = 'none';
+  }
+  if (e.pointerId === lookId) lookId = null;
+}
+addEventListener('pointerup', endPtr);
+addEventListener('pointercancel', endPtr);
+
+// ---------- Portal ----------
+const portalUI = document.getElementById('portal');
+const pTitle = document.getElementById('pTitle');
+const gameArea = document.getElementById('gameArea');
+let playing = null;
+let cooldown = 0;
+
+function enterPortal(p) {
+  playing = p;
+  pTitle.textContent = p.data.name;
+  if (p.data.url) {
+    gameArea.innerHTML = '<p>' + p.data.desc + '</p><a class="play" href="' + p.data.url + '" target="_blank" rel="noopener">Abrir jogo ▶</a>';
+  } else {
+    gameArea.innerHTML = '<p>Em breve: aqui entra o jogo do ' + p.data.name + '.</p>';
+  }
+  if (p.data.start) p.data.start(gameArea);
+  portalUI.hidden = false;
+  joyX = 0; joyY = 0;
+  for (const k in keys) keys[k] = false;
+  jumpQueued = false;
+}
+function exitPortal() {
+  if (!playing) return;
+  if (playing.data.stop) playing.data.stop();
+  gameArea.innerHTML = '';
+  portalUI.hidden = true;
+  // Solta o personagem do lado de fora do portal, sem entrar de novo
+  player.x = playing.x * 0.8;
+  player.z = playing.z * 0.8;
+  player.vy = 0;
+  cooldown = 1.5;
+  playing = null;
+}
+document.getElementById('exitBtn').addEventListener('click', exitPortal);
+
+// ---------- Atualização ----------
+function update(dt, now) {
+  if (cooldown > 0) cooldown -= dt;
+
+  let dx = 0, dz = 0, moving = false;
+  if (!playing) {
+    let fx = joyX, fz = joyY;
+    if (keys.KeyW || keys.ArrowUp) fz -= 1;
+    if (keys.KeyS || keys.ArrowDown) fz += 1;
+    if (keys.KeyA || keys.ArrowLeft) fx -= 1;
+    if (keys.KeyD || keys.ArrowRight) fx += 1;
+
+    const raw = Math.hypot(fx, fz);
+    moving = raw > 0.1;
+    if (moving) {
+      fx /= raw; fz /= raw;
+      const amt = Math.min(1, raw);
+      const sprint = (keys.ShiftLeft || keys.ShiftRight) ? 1.5 : 1;
+      const spd = 6 * sprint * amt;
+      const s = Math.sin(yaw), c = Math.cos(yaw);
+      dx = (fx * c + fz * s) * spd * dt;
+      dz = (-fx * s + fz * c) * spd * dt;
+      player.ang = Math.atan2(dx, dz);
+    }
+  }
+
+  player.x += dx;
+  player.z += dz;
+  const dist = Math.hypot(player.x, player.z), MAX = 27;
+  if (dist > MAX) { player.x *= MAX / dist; player.z *= MAX / dist; }
+
+  // Pulo e gravidade
+  if (!playing && (keys.Space || jumpQueued) && player.grounded) {
+    player.vy = 10;
+    player.grounded = false;
+  }
+  jumpQueued = false;
+  player.vy -= 30 * dt;
+  player.y += player.vy * dt;
+  if (player.y <= 0) {
+    player.y = 0; player.vy = 0; player.grounded = true;
+  }
+
+  // Entrar em portal ao chegar perto
+  if (!playing && cooldown <= 0) {
+    for (const p of portals) {
+      if (Math.hypot(player.x - p.x, player.z - p.z) < 2.5) {
+        enterPortal(p);
+        break;
+      }
+    }
+  }
+
+  // Personagem
+  char.position.set(player.x, player.y, player.z);
+  char.rotation.y = player.ang;
+  const walking = moving && player.grounded;
+  if (walking) walkT += dt * 10;
+  const swing = walking ? Math.sin(walkT) * 0.8 : 0;
+  legL.rotation.x = swing;
+  legR.rotation.x = -swing;
+  armL.rotation.x = -swing * 0.7;
+  armR.rotation.x = swing * 0.7;
+
+  // Câmera em terceira pessoa
+  const target = new THREE.Vector3(player.x, player.y + 1.4, player.z);
+  const d = 7;
+  const cx = target.x + Math.sin(yaw) * Math.cos(pitch) * d;
+  const cy = Math.max(0.5, target.y + Math.sin(pitch) * d);
+  const cz = target.z + Math.cos(yaw) * Math.cos(pitch) * d;
+  camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.3);
+  camera.lookAt(target);
+
+  // Pulso dos portais
+  for (const p of portals) {
+    p.disc.material.opacity = 0.35 + 0.15 * Math.sin(now / 300 + p.index);
+  }
+}
+let walkT = 0;
+
+// ---------- Loop ----------
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  update(dt, now);
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
